@@ -1,12 +1,13 @@
 # CHiQ AI PONT (Changhong DVB64, Android 14): local customizations
 
-Branch `chiq-ai-pont-custom`, on upstream 3.4 (`fc148d5a`; launcher versionName 3.4, versionCode 13). Pushed to the `jeanmarcould/cleanyourtv` fork only; upstream is untouched.
+Branch `chiq-ai-pont-custom`, on upstream 3.6 (`f63a1ebc`; launcher versionName 3.6, versionCode 15). Pushed to the `jeanmarcould/cleanyourtv` fork only; upstream is untouched.
 
 ## What was changed in the launcher
 - Frosted glass built from a pre-blurred copy of the wallpaper (`Frost`, `DrawerFrost`, `LeftFrost`, `DockDecoration`).
 - Clock and weather panels, one dock tile each (`LeftFrost`, `WeatherPanel`, `Weather`, `WeatherIcon`: outline, filled, colorful sets).
 - Wallpaper crossfade, daily/weekly/monthly updates from Wikimedia Commons with credits (`WallpaperPlayer`, `WallpaperUpdater`).
-- Ambient mode after idle, one minute by default (`ambient_minutes`, in its own Ambient mode screen): only the panels, the wallpaper and the photo credit (`MainActivity`). The panels stay put; the per-minute random drift was removed.
+- Ambient mode after idle, one minute by default (`ambient_minutes`, in its own Ambient mode screen): only the panels, the wallpaper and the photo credit (`MainActivity`). The panels stay put; the per-minute random drift was removed. `FLAG_KEEP_SCREEN_ON` is held on Home's window while ambient mode is enabled so Google's screensaver does not take over Home (other apps are unaffected).
+- Top-bar focus clear view (`MainActivity`): focusing Input or Settings slides the dock, app drawer and focus outline (`glass`) smoothly down off-screen and shows the bottom-left photo credit over the full wallpaper.
 - Gear menu: Network, Go to Google TV Home, Reorder apps, Customize home screen, Settings.
 - Customize home screen: Clock, Weather, Wallpapers (settings + manager), Ambient mode, Default home launcher.
 - Home key helper: Home over a screensaver, default-launcher switch, power-on redirect of the Google TV home (`HomeKeyService`).
@@ -43,6 +44,14 @@ Do not use `am force-stop` on the launcher: it removes its accessibility service
   rather than shipping a priority that Android caps to 0.
 
 ## Change log
+
+### 2026-11-29
+- Merged upstream 3.6 (`f63a1ebc`, versionCode 15) into `chiq-ai-pont-custom` as `b6404284` (backup branch `backup-pre-36-merge`) and fast-forwarded `main` to `v3.6.0`. Two conflicts:
+  - `HomeKeyService.java`: dropped the duplicate `RemoteKeys.handle(...)` call that upstream moved above `if (settingsKey)`, keeping local `stockIsDefault()` and `dreamShowing` Home handlers.
+  - `MainActivity.java`: kept both upstream's `HomeKeyService.keyOnHome()` / `homeIgnoreChannelKeys` and local Ambient mode wake-up in `dispatchKeyEvent`.
+- Top-bar clear view (`MainActivity`): pressing Up from the dock to Input or Settings slides the dock/drawer and focus outline (`glass`) smoothly down off the bottom of the screen and fades in the bottom-left wallpaper credit (`ambientCredit`), reversing cleanly on return to the dock.
+- Suppress Google's screensaver on Home (`MainActivity.scheduleAmbient`): holds `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` on Home's window whenever `ambient_minutes > 0` so local ambient mode stays on screen without affecting other apps.
+- Built 3.6 (622,937 B), installed on the TV with `adb install -r`, and rebound all three accessibility services (`tvQuickActions`, `HomeKeyService`, `InputKeyService`).
 
 ### 2026-11-05
 - Ambient mode: the clock and weather panels no longer drift while Home sits idle, and ambient starts after

@@ -60,6 +60,7 @@ import android.view.SoundEffectConstants;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
+import android.view.WindowManager;
 import android.view.animation.AnimationUtils;
 import android.view.animation.LayoutAnimationController;
 import android.widget.FrameLayout;
@@ -155,6 +156,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     // ---- ambient mode: after a while idle on Home only the clock panel, the wallpaper and its credit stay ----
     private static final long AMBIENT_DEFAULT_MIN = 1;
     private boolean ambientMode;
+    private boolean topBarClear;
     private long ambientSwallowUntil;
     private TextView ambientCredit;
     private final Runnable enterAmbient = this::startAmbient;
@@ -1424,7 +1426,73 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void scheduleAmbient() {
         root.removeCallbacks(enterAmbient);
         long ms = ambientMs();
+        // Keep Google's system screensaver from kicking in over Home while our own ambient mode is enabled;
+        // other apps are unaffected because FLAG_KEEP_SCREEN_ON only holds while this window is visible.
+        if (ms > 0) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (resumed && !ambientMode && ms > 0) root.postDelayed(enterAmbient, ms);
+    }
+
+    private void ensureAmbientCredit() {
+        if (ambientCredit != null) return;
+        float dp = density;
+        ambientCredit = new TextView(this);
+        ambientCredit.setTextSize(14);
+        ambientCredit.setTextColor(0xE6FFFFFF);
+        ambientCredit.setShadowLayer(6 * dp, 0, dp, 0xCC000000);
+        ambientCredit.setSingleLine(true);
+        ambientCredit.setEllipsize(TextUtils.TruncateAt.END);
+        ambientCredit.setMaxWidth(Math.round(760 * dp));
+        ambientCredit.setFocusable(false);
+        ambientCredit.setAlpha(0f);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
+        lp.leftMargin = Math.round(56 * dp);
+        lp.bottomMargin = Math.round(40 * dp);
+        root.addView(ambientCredit, lp);
+    }
+
+    private boolean isTopBarButton(View v) {
+        return v != null && v.getParent() == findViewById(R.id.topButtons);
+    }
+
+    /** Slides the dock/drawer down out of sight and shows the bottom-left photo credit while a top-bar button is focused. */
+    private void setTopBarClear(boolean clear) {
+        if (clear == topBarClear) return;
+        topBarClear = clear;
+        if (clear) {
+            hideHero();
+            float drop = Math.max(grid.getHeight() - grid.getPaddingTop(), Math.round(240 * density))
+                    + Math.round(64 * density);
+            long dur = reducedMotion ? Motion.REDUCED_MS : 280;
+            grid.animate().cancel();
+            grid.animate().translationY(drop).alpha(0f).setDuration(dur)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+            glassShown = false;
+            springX.cancel();
+            springY.cancel();
+            glass.animate().cancel();
+            glass.animate().setStartDelay(0).translationY(glass.getTranslationY() + drop).alpha(0f)
+                    .setDuration(dur)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+            drawerFrost.animate().cancel();
+            drawerFrost.animate().alpha(0f).setDuration(dur).start();
+            ensureAmbientCredit();
+            updateAmbientCredit();
+            ambientCredit.animate().cancel();
+            ambientCredit.animate().alpha(1f).setDuration(reducedMotion ? Motion.REDUCED_MS : 320).start();
+        } else {
+            long dur = reducedMotion ? Motion.REDUCED_MS : 260;
+            grid.animate().cancel();
+            grid.animate().translationY(0f).alpha(1f).setDuration(dur)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f)).start();
+            drawerFrost.animate().cancel();
+            drawerFrost.setProgress(grid.computeVerticalScrollOffset() / (140f * density));
+            if (ambientCredit != null && !ambientMode) {
+                ambientCredit.animate().cancel();
+                ambientCredit.animate().alpha(0f).setDuration(reducedMotion ? Motion.REDUCED_MS : 180).start();
+            }
+        }
     }
 
     private void startAmbient() {
@@ -1435,23 +1503,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return;
         }
         ambientMode = true;
-        if (ambientCredit == null) {
-            float dp = density;
-            ambientCredit = new TextView(this);
-            ambientCredit.setTextSize(14);
-            ambientCredit.setTextColor(0xE6FFFFFF);
-            ambientCredit.setShadowLayer(6 * dp, 0, dp, 0xCC000000);
-            ambientCredit.setSingleLine(true);
-            ambientCredit.setEllipsize(TextUtils.TruncateAt.END);
-            ambientCredit.setMaxWidth(Math.round(760 * dp));
-            ambientCredit.setFocusable(false);
-            ambientCredit.setAlpha(0f);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
-            lp.leftMargin = Math.round(56 * dp);
-            lp.bottomMargin = Math.round(40 * dp);
-            root.addView(ambientCredit, lp);
-        }
+        ensureAmbientCredit();
         updateAmbientCredit();
         grid.animate().alpha(0f).setDuration(700).start();
         glass.animate().alpha(0f).setDuration(500).start();   // the focus highlight would outline an invisible tile
@@ -1461,7 +1513,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     private void updateAmbientCredit() {
-        if (ambientCredit == null || !ambientMode) return;
+        if (ambientCredit == null || (!ambientMode && !topBarClear)) return;
         String credit = wallpaperPlayer.credit();
         ambientCredit.setText(credit == null ? "" : credit);
     }
@@ -1469,18 +1521,21 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void exitAmbient() {
         if (!ambientMode) return;
         ambientMode = false;
-        grid.animate().cancel();
         findViewById(R.id.topButtons).animate().cancel();
-        grid.setAlpha(1f);
         findViewById(R.id.topButtons).setAlpha(1f);
         glass.animate().cancel();
         View focusedNow = getCurrentFocus();
         if (focusedNow != null && focusedNow.getId() == R.id.card) glass.animate().alpha(1f).setDuration(300).start();
         findViewById(R.id.leftBlock).animate().translationX(0f).translationY(0f).setDuration(300).start();
         weatherPanel.animate().translationX(0f).translationY(0f).setDuration(300).start();
-        drawerFrost.animate().cancel();
-        drawerFrost.setProgress(grid.computeVerticalScrollOffset() / (140f * density));
-        if (ambientCredit != null) ambientCredit.animate().alpha(0f).setDuration(300).start();
+        if (!topBarClear) {
+            grid.animate().cancel();
+            grid.setTranslationY(0f);
+            grid.setAlpha(1f);
+            drawerFrost.animate().cancel();
+            drawerFrost.setProgress(grid.computeVerticalScrollOffset() / (140f * density));
+            if (ambientCredit != null) ambientCredit.animate().alpha(0f).setDuration(300).start();
+        }
         ambientSwallowUntil = SystemClock.uptimeMillis() + 500;   // the key that woke it must not also press a tile
         scheduleAmbient();
     }
@@ -1566,6 +1621,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private final ViewTreeObserver.OnGlobalFocusChangeListener glassFocusListener = (oldF, newF) -> {
         boolean onTile = newF != null && newF.getId() == R.id.card;
         if (!onTile) hideGlass();
+        if (isTopBarButton(newF)) setTopBarClear(true);
+        else if (onTile) setTopBarClear(false);
     };
 
     @Override
@@ -2113,10 +2170,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (!glassShown) {
             springX.cancel();
             springY.cancel();
+            glass.animate().cancel();
             glass.setTranslationX(x);
             glass.setTranslationY(y);
-            if (animations && !reducedMotion) glass.animate().alpha(1f).setDuration(180).start();
-            else glass.setAlpha(1f);
+            if (animations && !reducedMotion) {
+                glass.animate().alpha(1f).setStartDelay(grid.getTranslationY() > 1f ? 120 : 0).setDuration(180).start();
+            } else {
+                glass.setAlpha(1f);
+            }
             glassShown = true;
         } else if (!animations) {
             springX.cancel();
@@ -2508,7 +2569,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (!glassShown) return;
         glassShown = false;
         glass.animate().cancel();
-        if (animations && !reducedMotion) glass.animate().alpha(0f).setDuration(160).start();
+        if (animations && !reducedMotion) glass.animate().setStartDelay(0).alpha(0f).setDuration(160).start();
         else glass.setAlpha(0f);
     }
 
